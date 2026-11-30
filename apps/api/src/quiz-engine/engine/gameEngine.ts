@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { Quiz, Player, Team, Answer, Question } from '../models/quiz.js';
-import type { GameState, GameSnapshot, SubmitAnswerResult } from './types.js';
+import type { Quiz, Player, Team, Answer, Question } from '@quizz/shared';
+import type { GameState, GameSnapshot, SubmitAnswerResult } from '@quizz/shared';
 import { evaluateAnswer, requiresManualValidation } from './scoring.js';
 
 export class GameEngineError extends Error {}
@@ -30,7 +30,7 @@ export class GameEngine {
 
   // --- Joueurs & équipes ---
 
-  addPlayer(nickname: string, teamId?: string): Player {
+  addPlayer(userId: number, nickname: string, teamId?: string): Player {
     if (this.state === 'finished') {
       throw new GameEngineError('La partie est terminée, impossible de rejoindre.');
     }
@@ -45,7 +45,7 @@ export class GameEngine {
     // est accepté avec un score de départ à 0 — il n'a simplement pas de
     // réponses enregistrées sur les questions déjà jouées.
     const player: Player = {
-      id: randomUUID(),
+      id: String(userId),
       nickname,
       teamId: this.quiz.teamsEnabled ? teamId : undefined,
       score: 0,
@@ -67,6 +67,10 @@ export class GameEngine {
   setPlayerConnected(playerId: string, connected: boolean): void {
     const player = this.requirePlayer(playerId);
     player.connected = connected;
+  }
+
+  hasConnectedPlayers(): boolean {
+    return [...this.players.values()].some((player) => player.connected === true);
   }
 
   addTeam(name: string): Team {
@@ -210,10 +214,38 @@ export class GameEngine {
     return [...questionAnswers.values()].some((a) => a.isCorrect === undefined);
   }
 
+  /** true si la question active doit se verrouiller : tous les joueurs connectés ont répondu, ou aucun joueur n'est connecté. */
+  shouldAutoLock(): boolean {
+    if (this.state !== 'question_active') return false;
+    const connected = [...this.players.values()].filter((p) => p.connected);
+    if (connected.length === 0) return true;
+    const answered = this.answersFor(this.currentQuestion.id);
+    return connected.every((p) => answered.has(p.id));
+  }
+
+  closeOnExpiry(): void {
+    if (this.state === 'lobby' || this.state === 'finished') {
+      throw new GameEngineError(`Clôture impossible depuis l'état '${this.state}'.`);
+    }
+    const question = this.currentQuestion;
+    if (requiresManualValidation(question)) {
+      for (const answer of this.answersFor(question.id).values()) {
+        if (answer.isCorrect === undefined) answer.isCorrect = false;
+      }
+    }
+    this.state = 'finished';
+  }
+
   // --- Lecture d'état ---
 
   get currentQuestion(): Question {
     return this.quiz.questions[this.currentQuestionIndex];
+  }
+
+  private exposedQuestion(): Question {
+    return this.state === 'correction' || this.state === 'finished'
+      ? this.currentQuestion
+      : maskQuestion(this.currentQuestion);
   }
 
   getLeaderboard(): Player[] {
@@ -231,15 +263,24 @@ export class GameEngine {
       totalQuestions: this.quiz.questions.length,
       teamsEnabled: this.quiz.teamsEnabled,
       currentQuestionIndex: this.currentQuestionIndex,
-      currentQuestion: this.state === 'lobby' ? null : this.currentQuestion,
+      currentQuestion: this.state === 'lobby' ? null : this.exposedQuestion(),
       players: [...this.players.values()],
       teams: [...this.teams.values()],
-      currentQuestionAnswers: this.getCurrentQuestionAnswers(),
+      answeredPlayerIds: this.state === 'lobby'
+        ? []
+        : this.getCurrentQuestionAnswers().map((answer) => answer.playerId),
+      currentQuestionAnswers: this.exposesCorrectness()
+        ? this.getCurrentQuestionAnswers()
+        : [],
       pendingManualValidation: this.state === 'lobby' ? false : this.hasPendingManualValidation(),
     };
   }
 
   // --- Utilitaires internes ---
+
+  private exposesCorrectness(): boolean {
+    return this.state === 'correction' || this.state === 'finished';
+  }
 
   private applyPoints(playerId: string, points: number): void {
     const player = this.requirePlayer(playerId);
@@ -271,4 +312,26 @@ export class GameEngine {
       );
     }
   }
+}
+
+function maskQuestion(question: Question): Question {
+  const maskedQuestion = structuredClone(question);
+  switch (maskedQuestion.answer.mode) {
+    case 'choice':
+      for (const option of maskedQuestion.answer.options) {
+        option.correct = false;
+      }
+      break;
+    case 'boolean':
+      (maskedQuestion.answer as { value?: boolean }).value = undefined;
+      break;
+    case 'text':
+      maskedQuestion.answer.accepted = undefined;
+      break;
+    case 'number':
+      (maskedQuestion.answer as { value?: number; tolerance?: number }).value = undefined;
+      (maskedQuestion.answer as { value?: number; tolerance?: number }).tolerance = undefined;
+      break;
+  }
+  return maskedQuestion;
 }

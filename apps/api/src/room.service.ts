@@ -12,6 +12,9 @@ export class RoomService implements OnModuleInit {
   constructor(private readonly prisma: PrismaService) {}
 
   async onModuleInit(): Promise<void> {
+    // au démarrage aucun socket n'est connecté
+    await this.prisma.room.updateMany({ where: { state: 'IN_PROGRESS' }, data: { state: 'FINISHED' } });
+    await this.prisma.roomParticipant.deleteMany({ where: { room: { state: 'WAITING' } } });
     await this.deleteEmptyRooms();
   }
 
@@ -32,6 +35,79 @@ export class RoomService implements OnModuleInit {
     }
 
     return this.toRoom(room);
+  }
+
+  async getAccess(
+    roomId: number,
+    userId: number,
+  ): Promise<{
+    exists: boolean;
+    isMember: boolean;
+    isOwner: boolean;
+    state: 'WAITING' | 'IN_PROGRESS' | 'FINISHED' | null;
+  }> {
+    const room = await this.prisma.room.findUnique({
+      where: { id: roomId },
+      select: {
+        ownerId: true,
+        state: true,
+        participants: {
+          where: { userId },
+          select: { userId: true },
+          take: 1,
+        },
+      },
+    });
+
+    if (!room) {
+      return { exists: false, isMember: false, isOwner: false, state: null };
+    }
+
+    const isOwner = room.ownerId === userId;
+    return {
+      exists: true,
+      isMember: isOwner || room.participants.length > 0,
+      isOwner,
+      state: room.state,
+    };
+  }
+
+  async getStartData(roomId: number): Promise<{
+    quizYaml: string;
+    maxPlayers: number;
+    ownerId: number;
+    state: 'WAITING' | 'IN_PROGRESS' | 'FINISHED';
+    members: { userId: number; pseudo: string }[];
+  }> {
+    const room = await this.prisma.room.findUnique({
+      where: { id: roomId },
+      include: { participants: { include: { user: { select: { pseudo: true } } } } },
+    });
+    if (!room) {
+      throw new NotFoundException('Salle introuvable.');
+    }
+    return {
+      quizYaml: room.quizYaml,
+      maxPlayers: room.nbMaxParticipants,
+      ownerId: room.ownerId,
+      state: room.state,
+      members: room.participants.map((p) => ({ userId: p.userId, pseudo: p.user.pseudo })),
+    };
+  }
+
+  async markInProgress(roomId: number): Promise<void> {
+    await this.prisma.room.update({ where: { id: roomId }, data: { state: 'IN_PROGRESS' } });
+    this.notifyChanged();
+  }
+
+  async markFinished(roomId: number): Promise<void> {
+    await this.prisma.room.update({ where: { id: roomId }, data: { state: 'FINISHED' } });
+    this.notifyChanged();
+  }
+
+  async deleteRoom(roomId: number): Promise<void> {
+    await this.prisma.room.deleteMany({ where: { id: roomId } });
+    this.notifyChanged();
   }
 
   async create(input: CreateRoomInput, ownerId: number): Promise<Room> {
@@ -94,7 +170,7 @@ export class RoomService implements OnModuleInit {
       }
 
       const otherMembership = await tx.roomParticipant.findFirst({
-        where: { userId, roomId: { not: roomId } },
+        where: { userId, roomId: { not: roomId }, room: { state: { not: 'FINISHED' } } },
         include: { room: true },
       });
       if (otherMembership) {
@@ -168,6 +244,15 @@ export class RoomService implements OnModuleInit {
       this.notifyChanged();
       return false;
     });
+  }
+
+  async removeParticipant(roomId: number, userId: number): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.roomParticipant.deleteMany({ where: { roomId, userId } });
+      const nbParticipants = await tx.roomParticipant.count({ where: { roomId } });
+      await tx.room.update({ where: { id: roomId }, data: { nbParticipants } });
+    });
+    this.notifyChanged();
   }
 
   async deleteEmptyRooms(): Promise<number> {

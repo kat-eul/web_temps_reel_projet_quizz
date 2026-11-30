@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import type { Quiz } from '../../src/quiz-engine/models/quiz.js';
+import type { Quiz } from '@quizz/shared';
 import { GameEngine, GameEngineError } from '../../src/quiz-engine/engine/index.js';
 
 const MAX_PLAYERS = 3;
@@ -45,19 +45,20 @@ describe('GameEngine — cycle de vie et scoring de base', () => {
 
   beforeEach(() => {
     engine = createEngine();
-    alice = engine.addPlayer('Alice');
+    alice = engine.addPlayer(1, 'Alice');
   });
 
   it("démarre en lobby et n'accepte pas les réponses avant startGame", () => {
     expect(engine.getSnapshot().state).toBe('lobby');
+    expect(engine.getSnapshot().answeredPlayerIds).toEqual([]);
     const result = engine.submitAnswer(alice.id, true);
     expect(result.accepted).toBe(false);
   });
 
   it('refuse de dépasser la limite de joueurs passée au constructeur', () => {
-    engine.addPlayer('Bob');
-    engine.addPlayer('Charlie');
-    expect(() => engine.addPlayer('Dave')).toThrow(GameEngineError);
+    engine.addPlayer(2, 'Bob');
+    engine.addPlayer(3, 'Charlie');
+    expect(() => engine.addPlayer(4, 'Dave')).toThrow(GameEngineError);
   });
 
   it('score correctement une réponse boolean', () => {
@@ -80,7 +81,7 @@ describe('GameEngine — cycle de vie et scoring de base', () => {
     engine.lockCurrentQuestion();
     expect(engine.getSnapshot().state).toBe('question_locked');
 
-    const bob = engine.addPlayer('Bob');
+    const bob = engine.addPlayer(2, 'Bob');
     expect(engine.submitAnswer(bob.id, true).accepted).toBe(false);
 
     engine.enterCorrection();
@@ -113,7 +114,7 @@ describe('GameEngine — cycle de vie et scoring de base', () => {
 describe('GameEngine — choix multiple', () => {
   it("valide uniquement si l'ensemble sélectionné correspond exactement aux bonnes réponses", () => {
     const engine = createEngine();
-    const alice = engine.addPlayer('Alice');
+    const alice = engine.addPlayer(1, 'Alice');
     engine.startGame();
     engine.lockCurrentQuestion();
     engine.enterCorrection();
@@ -125,7 +126,7 @@ describe('GameEngine — choix multiple', () => {
 
   it('accepte quand toutes les bonnes options sont cochées et aucune mauvaise', () => {
     const engine = createEngine();
-    const alice = engine.addPlayer('Alice');
+    const alice = engine.addPlayer(1, 'Alice');
     engine.startGame();
     engine.lockCurrentQuestion();
     engine.enterCorrection();
@@ -150,7 +151,7 @@ describe('GameEngine — validation manuelle (text)', () => {
 
   it("n'attribue aucun point tant que l'animateur n'a pas validé", () => {
     const engine = createEngine();
-    const alice = engine.addPlayer('Alice');
+    const alice = engine.addPlayer(1, 'Alice');
     toQuestion3(engine);
 
     const result = engine.submitAnswer(alice.id, 'Léa');
@@ -160,7 +161,7 @@ describe('GameEngine — validation manuelle (text)', () => {
 
   it("empêche de passer à la suite tant qu'une réponse manuelle est en attente", () => {
     const engine = createEngine();
-    const alice = engine.addPlayer('Alice');
+    const alice = engine.addPlayer(1, 'Alice');
     toQuestion3(engine);
     engine.submitAnswer(alice.id, 'Léa');
     engine.lockCurrentQuestion();
@@ -171,7 +172,7 @@ describe('GameEngine — validation manuelle (text)', () => {
 
   it("valide individuellement chaque joueur et ajuste le score si l'animateur change d'avis", () => {
     const engine = createEngine();
-    const alice = engine.addPlayer('Alice');
+    const alice = engine.addPlayer(1, 'Alice');
     toQuestion3(engine);
     engine.submitAnswer(alice.id, 'Léa');
     engine.lockCurrentQuestion();
@@ -188,11 +189,11 @@ describe('GameEngine — validation manuelle (text)', () => {
 describe('GameEngine — joueur qui rejoint en retard', () => {
   it('est accepté avec un score de départ à 0', () => {
     const engine = createEngine();
-    const alice = engine.addPlayer('Alice');
+    const alice = engine.addPlayer(1, 'Alice');
     engine.startGame();
     engine.submitAnswer(alice.id, true);
 
-    const bob = engine.addPlayer('Bob');
+    const bob = engine.addPlayer(2, 'Bob');
     expect(bob.score).toBe(0);
     expect(engine.getSnapshot().players).toHaveLength(2);
   });
@@ -202,7 +203,7 @@ describe('GameEngine — équipes', () => {
   it('cumule les points au niveau équipe quand un joueur marque', () => {
     const engine = createEngine({ teamsEnabled: true });
     const teamA = engine.addTeam('Équipe A');
-    const alice = engine.addPlayer('Alice', teamA.id);
+    const alice = engine.addPlayer(1, 'Alice', teamA.id);
     engine.startGame();
     engine.submitAnswer(alice.id, true);
 
@@ -233,10 +234,199 @@ describe('GameEngine — découplage média/réponse', () => {
         }),
         MAX_PLAYERS,
     );
-    const alice = engine.addPlayer('Alice');
+    const alice = engine.addPlayer(1, 'Alice');
     engine.startGame();
 
     const result = engine.submitAnswer(alice.id, ['Papa']);
     expect(result.isCorrect).toBe(true);
+  });
+});
+
+describe('GameEngine — snapshot et clôture', () => {
+  function createTextAnswerEngine() {
+    const engine = createEngine({
+      questions: [
+        {
+          id: 'q1',
+          title: 'Réponse texte',
+          points: 1,
+          answer: { mode: 'text', correction: 'manual' },
+        },
+      ],
+    });
+    const alice = engine.addPlayer(1, 'Alice');
+    engine.startGame();
+    engine.submitAnswer(alice.id, 'Réponse secrète Alice');
+    return { engine, alice };
+  }
+
+  it('ne révèle pas la valeur saisie pendant question_active et indique qui a répondu', () => {
+    const { engine, alice } = createTextAnswerEngine();
+    const snapshot = engine.getSnapshot();
+
+    expect(snapshot.state).toBe('question_active');
+    expect(JSON.stringify(snapshot)).not.toContain('Réponse secrète Alice');
+    expect(snapshot.answeredPlayerIds).toEqual([alice.id]);
+  });
+
+  it('ne révèle pas les valeurs pendant question_locked et conserve les ids des répondants', () => {
+    const { engine, alice } = createTextAnswerEngine();
+    engine.lockCurrentQuestion();
+    const snapshot = engine.getSnapshot();
+
+    expect(snapshot.currentQuestionAnswers).toEqual([]);
+    expect(snapshot.answeredPlayerIds).toEqual([alice.id]);
+  });
+
+  it('révèle les valeurs saisies à partir de la correction', () => {
+    const { engine, alice } = createTextAnswerEngine();
+    engine.lockCurrentQuestion();
+    engine.enterCorrection();
+    const snapshot = engine.getSnapshot();
+
+    expect(snapshot.currentQuestionAnswers).toContainEqual(
+        expect.objectContaining({ playerId: alice.id, value: 'Réponse secrète Alice' }),
+    );
+  });
+
+  it('masque les réponses des questions choice et text automatique pendant question_active', () => {
+    const quiz = buildQuiz({
+      questions: [
+        {
+          id: 'choice',
+          title: 'Choix',
+          points: 1,
+          answer: {
+            mode: 'choice',
+            multiple: false,
+            options: [
+              { text: 'Bonne réponse', correct: true },
+              { text: 'Mauvaise réponse', correct: false },
+            ],
+          },
+        },
+        {
+          id: 'text',
+          title: 'Réponse texte',
+          points: 1,
+          answer: { mode: 'text', correction: 'automatic', accepted: ['Réponse secrète'] },
+        },
+      ],
+    });
+    const engine = new GameEngine(quiz, MAX_PLAYERS);
+
+    engine.startGame();
+    const choiceSnapshot = engine.getSnapshot();
+    expect(choiceSnapshot.state).toBe('question_active');
+    expect(choiceSnapshot.currentQuestion?.answer).toMatchObject({
+      mode: 'choice',
+      options: [
+        { text: 'Bonne réponse', correct: false },
+        { text: 'Mauvaise réponse', correct: false },
+      ],
+    });
+    expect(JSON.stringify(choiceSnapshot)).not.toContain('"correct":true');
+    expect(JSON.stringify(choiceSnapshot)).not.toContain('"accepted"');
+
+    engine.lockCurrentQuestion();
+    engine.enterCorrection();
+    engine.nextQuestion();
+
+    const textSnapshot = engine.getSnapshot();
+    expect(textSnapshot.state).toBe('question_active');
+    expect(textSnapshot.currentQuestion?.answer).toMatchObject({
+      mode: 'text',
+      correction: 'automatic',
+    });
+    expect((textSnapshot.currentQuestion?.answer as { accepted?: string[] }).accepted).toBeUndefined();
+    expect(JSON.stringify(textSnapshot)).not.toContain('"correct":true');
+    expect(JSON.stringify(textSnapshot)).not.toContain('"accepted"');
+    expect(quiz.questions[0].answer).toMatchObject({
+      mode: 'choice',
+      options: [
+        { text: 'Bonne réponse', correct: true },
+        { text: 'Mauvaise réponse', correct: false },
+      ],
+    });
+    expect(quiz.questions[1].answer).toMatchObject({
+      mode: 'text',
+      accepted: ['Réponse secrète'],
+    });
+  });
+
+  describe('GameEngine — verrouillage automatique', () => {
+    it('ne se verrouille pas si un joueur connecté n\'a pas encore répondu', () => {
+      const engine = new GameEngine(buildQuiz(), 5);
+      const alice = engine.addPlayer(1, 'Alice');
+      engine.addPlayer(2, 'Bob');
+      engine.startGame();
+      engine.submitAnswer(alice.id, true);
+      expect(engine.shouldAutoLock()).toBe(false);
+    });
+
+    it('se verrouille quand tous les joueurs connectés ont répondu', () => {
+      const engine = new GameEngine(buildQuiz(), 5);
+      const alice = engine.addPlayer(1, 'Alice');
+      const bob = engine.addPlayer(2, 'Bob');
+      engine.startGame();
+      engine.submitAnswer(alice.id, true);
+      engine.submitAnswer(bob.id, true);
+      expect(engine.shouldAutoLock()).toBe(true);
+    });
+
+    it('se verrouille quand aucun joueur n\'est connecté', () => {
+      const engine = new GameEngine(buildQuiz(), 5);
+      const alice = engine.addPlayer(1, 'Alice');
+      engine.startGame();
+      engine.setPlayerConnected(alice.id, false);
+      expect(engine.shouldAutoLock()).toBe(true);
+    });
+
+    it('un joueur déconnecté qui n\'a pas répondu ne bloque pas le verrouillage', () => {
+      const engine = new GameEngine(buildQuiz(), 5);
+      const alice = engine.addPlayer(1, 'Alice');
+      const bob = engine.addPlayer(2, 'Bob');
+      engine.startGame();
+      engine.setPlayerConnected(bob.id, false);
+      engine.submitAnswer(alice.id, true);
+      expect(engine.shouldAutoLock()).toBe(true);
+    });
+  });
+
+  describe('GameEngine — garde-fous', () => {
+    it('closeOnExpiry lève une erreur depuis lobby', () => {
+      const engine = new GameEngine(buildQuiz(), 5);
+      expect(() => engine.closeOnExpiry()).toThrow(GameEngineError);
+    });
+
+    it('closeOnExpiry lève une erreur depuis finished', () => {
+      const engine = new GameEngine(buildQuiz(), 5);
+      engine.addPlayer(1, 'Alice');
+      engine.startGame();
+      engine.closeOnExpiry();
+      expect(() => engine.closeOnExpiry()).toThrow(GameEngineError);
+    });
+
+    it('submitAnswer lève GameEngineError pour un joueur inconnu', () => {
+      const engine = new GameEngine(buildQuiz(), 5);
+      engine.startGame();
+      expect(() => engine.submitAnswer('999', true)).toThrow(GameEngineError);
+    });
+  });
+
+  it('marque faux les réponses manuelles en attente à la clôture sans changer le score', () => {
+    const engine = createEngine({
+      questions: [{ id: 'manual', title: 'Réponse manuelle', points: 3, answer: { mode: 'text', correction: 'manual' } }],
+    });
+    const alice = engine.addPlayer(1, 'Alice');
+    engine.startGame();
+    engine.submitAnswer(alice.id, 'Réponse');
+
+    expect(engine.getLeaderboard()[0].score).toBe(0);
+    engine.closeOnExpiry();
+
+    expect(engine.getSnapshot().state).toBe('finished');
+    expect(engine.getSnapshot().currentQuestionAnswers[0].isCorrect).toBe(false);
+    expect(engine.getLeaderboard()[0].score).toBe(0);
   });
 });
