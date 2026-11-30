@@ -1,0 +1,94 @@
+quiz:
+  title: "Quiz Normandie et Bretagne"
+  description: "Monuments, musique et géographie de l'Ouest"
+
+teams:
+  enabled: false
+
+questions:
+  - id: q1
+    title: "Le Mont-Saint-Michel se trouve-t-il en Bretagne ?"
+    points: 1
+    time_limit: 15
+    answer:
+      mode: boolean
+      value: false
+
+  - id: q2
+    title: "Parmi ces villes, lesquelles sont bretonnes ?"
+    points: 2
+    time_limit: 30
+    answer:
+      mode: choice
+      multiple: true
+      options:
+        - text: "Rennes"
+          correct: true
+        - text: "Vannes"
+          correct: true
+        - text: "Caen"
+          correct: false
+        - text: "Rouen"
+          correct: false
+
+  - id: q3
+    title: "Quel monument est représenté sur cette photo ?"
+    points: 2
+    time_limit: 20
+    media:
+      type: image
+      url: "https://commons.wikimedia.org/wiki/Special:FilePath/Mont_Saint_Michel_Normandy.jpg"
+    answer:
+      mode: choice
+      options:
+        - text: "Le Mont-Saint-Michel"
+          correct: true
+        - text: "Le Mont-Dol"
+          correct: false
+        - text: "La tour Eiffel"
+          correct: false
+        - text: "Le rocher de la Vierge"
+          correct: false
+
+  - id: q4
+    title: "Quel est le nom de la capitale de la Bretagne historique ?"
+    points: 2
+    time_limit: 30
+    answer:
+      mode: text
+      correction: automatic
+      accepted: ["Rennes"]
+      fuzzy_matching: true
+
+  - id: q5
+    title: "Combien de kilomètres de côtes compte la Bretagne, à peu près ? (en km)"
+    points: 3
+    time_limit: 30
+    answer:
+      mode: number
+      range:
+        min: 1000
+        max: 10000
+      value: 2800
+      tolerance: 300
+
+  - id: q6
+    title: "Quel est le titre de ce morceau ?"
+    points: 2
+    time_limit: 20
+    media:
+      type: youtube
+      url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+      clip:
+        start: 35
+    answer:
+      mode: choice
+      options:
+        - text: "Never Gonna Give You Up"
+          correct: true
+        - text: "Together Forever"
+          correct: false
+        - text: "Take On Me"
+          correct: false
+        - text: "Africa"
+          correct: false
