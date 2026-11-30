@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router';
 import { loginUser, storeSession } from '../services/auth';
 
 const router = useRouter();
-const form = reactive({ email: 'admin@quizz.local', password: 'admin' });
+const form = reactive({ email: '', password: '' });
 const error = ref('');
 const loading = ref(false);
 
@@ -14,7 +14,10 @@ async function submit() {
     error.value = '';
     const session = await loginUser({ email: form.email, password: form.password });
     storeSession(session);
-    router.push('/home');
+    const redirect = router.currentRoute.value.query.redirect;
+    const destination =
+      typeof redirect === 'string' && redirect.startsWith('/') ? redirect : '/home';
+    await router.push(destination);
   } catch (err) {
     error.value = err instanceof Error ? err.message : 'Connexion impossible.';
   } finally {

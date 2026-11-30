@@ -7,42 +7,35 @@ export const RoomSchema = z.object({
   name: z.string().trim().min(3).max(50),
   nbMaxParticipants: z.number().int().min(2).max(50),
   nbParticipants: z.number().int().min(0),
-  quizId: z.number().int().positive(),
   ownerId: z.number().int().positive(),
   state: RoomStateSchema,
-  currentQuestionId: z.number().int().positive().nullable(),
-  questionStartedAt: z.string().nullable(),
-  questionEndsAt: z.string().nullable(),
   createdAt: z.string().optional(),
 });
 
 export const CreateRoomSchema = z.object({
   name: z.string().trim().min(3).max(50),
   nbMaxParticipants: z.coerce.number().int().min(2).max(50),
-  quizId: z.coerce.number().int().positive(),
+  quizYaml: z.string().min(1, 'le quiz est obligatoire').max(32 * 1024, 'le quiz dépasse 32 Ko'),
 });
 
 export const RoomMembershipSchema = z.object({
   roomId: z.coerce.number().int().positive(),
 });
 
+export const RoomCloseSchema = RoomMembershipSchema;
+
+export const RoomClosedSchema = z.object({
+  reason: z.enum(['host_left']),
+});
+
 export const RoomStartSchema = z.object({
   roomId: z.coerce.number().int().positive(),
 });
 
-export const GameQuestionSchema = z.object({
-  id: z.number().int().positive(),
-  question: z.string(),
-  answers: z.array(z.object({
-    id: z.number().int().positive(),
-    enonce: z.string(),
-  })),
-});
 
 export const RoomStartedSchema = z.object({
   roomId: z.number().int().positive(),
   state: z.literal('IN_PROGRESS'),
-  question: GameQuestionSchema,
   questionStartedAt: z.string(),
   questionEndsAt: z.string(),
 });
@@ -62,5 +55,6 @@ export type CreateRoomInput = z.infer<typeof CreateRoomSchema>;
 export type RoomPollInput = z.infer<typeof RoomPollSchema>;
 export type RoomPollResponse = z.infer<typeof RoomPollResponseSchema>;
 export type RoomState = z.infer<typeof RoomStateSchema>;
+export type RoomClosedPayload = z.infer<typeof RoomClosedSchema>;
 export type RoomStartInput = z.infer<typeof RoomStartSchema>;
 export type RoomStarted = z.infer<typeof RoomStartedSchema>;

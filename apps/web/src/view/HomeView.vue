@@ -6,7 +6,10 @@
           <p class="eyebrow">Accueil</p>
           <h1>Les salles disponibles</h1>
         </div>
-        <button class="primary" @click="isModalOpen = true">Créer une salle</button>
+        <div class="header-actions">
+          <button class="secondary" type="button" @click="logout">Se déconnecter</button>
+          <button class="primary" @click="openModal()">Créer une salle</button>
+        </div>
       </div>
 
       <div v-if="error" class="error-box">{{ error }}</div>
@@ -15,10 +18,10 @@
         <article v-for="room in rooms" :key="room.id" class="room-card">
           <div>
             <h2>{{ room.name }}</h2>
-            <p>Quiz n°{{ room.quizId }}</p>
+            <p>Propriétaire : {{ room.ownerId }}</p>
           </div>
           <div class="room-card-actions">
-            <span>{{ room.nbParticipants }} / {{ room.nbMaxParticipants }}</span>
+            <span>{{ Math.max(room.nbParticipants - 1, 0) }} / {{ room.nbMaxParticipants - 1 }} joueurs</span>
             <button
               class="primary"
               type="button"
@@ -33,12 +36,14 @@
       <p v-else class="empty-state">Aucune salle pour le moment.</p>
     </section>
 
-    <div v-if="isModalOpen" class="modal-backdrop" @click.self="isModalOpen = false">
+    <div v-if="isModalOpen" class="modal-backdrop" @click.self="closeModal()">
       <div class="modal">
         <div class="modal-header">
           <h2>Créer une salle</h2>
-          <button class="ghost" type="button" @click="isModalOpen = false">Fermer</button>
+          <button class="ghost" type="button" @click="closeModal()">Fermer</button>
         </div>
+
+        <p v-if="modalError" class="modal-error">{{ modalError }}</p>
 
         <form @submit.prevent="submitCreateRoom" class="room-form">
           <label>
@@ -47,21 +52,17 @@
           </label>
 
           <label>
-            <span>Nombre maximum de participants</span>
-            <input v-model="form.nbMaxParticipants" type="number" min="2" max="50" required />
+            <span>Nombre maximum de joueurs (animateur exclu)</span>
+            <input v-model="form.nbMaxParticipants" type="number" min="1" max="49" required />
           </label>
 
           <label>
-            <span>Quiz</span>
-            <select v-model="form.quizId" required>
-              <option v-for="quiz in quizzes" :key="quiz.id" :value="quiz.id">
-                {{ quiz.title }}
-              </option>
-            </select>
+            <span>Quiz (YAML)</span>
+            <textarea v-model="form.quizYaml" rows="12" required placeholder="quiz:&#10;  title: Mon quiz&#10;questions:&#10;  - title: ..."></textarea>
           </label>
 
           <div class="actions">
-            <button type="button" class="secondary" @click="isModalOpen = false">Annuler</button>
+            <button type="button" class="secondary" @click="closeModal()">Annuler</button>
             <button type="submit" class="primary" :disabled="loading">
               {{ loading ? 'Création...' : 'Valider' }}
             </button>
@@ -95,6 +96,11 @@
   align-items: center;
   gap: 1rem;
   margin-bottom: 1.5rem;
+}
+
+.header-actions {
+  display: flex;
+  gap: 0.75rem;
 }
 
 .eyebrow {
@@ -174,6 +180,20 @@ h1 {
   border: 1px solid #fecaca;
   padding: 0.75rem 1rem;
   border-radius: 10px;
+  white-space: pre-line;
+}
+
+.modal-error {
+  margin: 0;
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+  padding: 0.75rem 1rem;
+  border-radius: 10px;
+  font-size: 0.9rem;
+  white-space: pre-line;
+  max-height: 180px;
+  overflow-y: auto;
 }
 
 .modal-backdrop {
@@ -241,14 +261,14 @@ button:disabled {
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue';
-import { useRouter } from 'vue-router';
-import { listQuizzes } from '../services/quiz';
-import { createRoom, joinRoom, listRooms, pollRooms } from '../services/room';
-import type { Quiz, Room } from '@quizz/shared';
+import { useRoute, useRouter } from 'vue-router';
+import { ApiValidationError, createRoom, joinRoom, listRooms, pollRooms } from '../services/room';
+import { clearSession } from '../services/auth';
+import type { Room } from '@quizz/shared';
 
+const route = useRoute();
 const router = useRouter();
 const rooms = ref<Room[]>([]);
-const quizzes = ref<Quiz[]>([]);
 const loading = ref(false);
 const joiningRoomId = ref<number | null>(null);
 const error = ref('');
@@ -257,25 +277,21 @@ let roomsVersion = 0;
 let pollingController: AbortController | null = null;
 let polling = false;
 let active = true;
+const modalError = ref('');
+
 const form = reactive({
   name: '',
   nbMaxParticipants: 8,
-  quizId: 1,
+  quizYaml: '',
 });
 
 async function fetchData() {
   try {
-    const [quizzesList, roomsList] = await Promise.all([listQuizzes(), listRooms()]);
-    quizzes.value = quizzesList;
-    rooms.value = roomsList;
-    if (quizzesList.length && !form.quizId) {
-      form.quizId = quizzesList[0].id;
-    }
+    rooms.value = await listRooms();
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Impossible de charger les données.';
+    error.value = err instanceof Error ? err.message : 'Impossible de charger les salles.';
   }
 }
-
 async function startRoomPolling() {
   if (polling) return;
   polling = true;
@@ -303,18 +319,22 @@ async function startRoomPolling() {
 async function submitCreateRoom() {
   try {
     loading.value = true;
-    error.value = '';
+    modalError.value = '';
 
     const room = await createRoom({
       name: form.name,
-      nbMaxParticipants: Number(form.nbMaxParticipants),
-      quizId: Number(form.quizId),
+      nbMaxParticipants: Number(form.nbMaxParticipants) + 1,
+      quizYaml: form.quizYaml,
     });
 
-    isModalOpen.value = false;
+    closeModal();
     await router.push({ name: 'room', params: { id: String(room.id) } });
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Impossible de créer la salle.';
+    if (err instanceof ApiValidationError) {
+      modalError.value = [err.message, ...err.issues].join('\n');
+    } else {
+      modalError.value = err instanceof Error ? err.message : 'Impossible de créer la salle.';
+    }
   } finally {
     loading.value = false;
   }
@@ -334,7 +354,29 @@ async function submitJoinRoom(roomId: number) {
   }
 }
 
+function openModal() {
+  modalError.value = '';
+  isModalOpen.value = true;
+}
+
+function closeModal() {
+  modalError.value = '';
+  isModalOpen.value = false;
+}
+
+function logout() {
+  clearSession();
+  void router.replace({ name: 'login' });
+}
+
 onMounted(() => {
+  const routeError = route.query.erreur;
+  if (typeof routeError === 'string') {
+    error.value = routeError;
+  }
+  if (route.query.erreur !== undefined) {
+    void router.replace({ name: 'home' });
+  }
   void fetchData();
   void startRoomPolling();
 });
