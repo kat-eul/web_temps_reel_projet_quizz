@@ -5,11 +5,12 @@ import HomeView from '../view/HomeView.vue';
 import RoomView from '../view/RoomView.vue';
 import GameView from '../view/GameView.vue';
 import { isSessionValid } from '../services/auth';
+import LandingView from '../view/LandingView.vue';
 
 const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/', redirect: '/login' },
+    { path: '/', name: 'landing', component: LandingView, meta: { guestOnly: true } },
     { path: '/login', name: 'login', component: LoginView, meta: { guestOnly: true } },
     { path: '/register', name: 'register', component: RegisterView, meta: { guestOnly: true } },
     { path: '/home', name: 'home', component: HomeView, meta: { requiresAuth: true } },
