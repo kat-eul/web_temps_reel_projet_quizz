@@ -1,6 +1,6 @@
 import { io } from 'socket.io-client';
+import { BASE } from './base-url.mjs';
 
-const BASE = 'http://localhost:8080';
 const RUN = Date.now().toString(36);
 const ROOM_NAME = `disconnect-${RUN}`;
 

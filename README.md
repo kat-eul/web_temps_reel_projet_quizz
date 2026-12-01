@@ -84,8 +84,18 @@ JWT_SECRET=<une_valeur_secrete>
 docker compose up --build
 ```
 
-- Application : http://localhost:8080 (service `web`, nginx)
-- API directe : http://localhost:3000/api/health
+- Application : port hôte choisi dans la plage `8080-8090` (service `web`, nginx).
+- API directe : port hôte choisi dans la plage `3000-3010`.
+
+Docker Compose choisit un port disponible dans la plage configurée pour chaque service. Pour connaître les adresses attribuées après le démarrage :
+
+```bash
+docker compose port web 80
+docker compose port api 3000
+docker compose port db 5432
+```
+
+Les scripts de scénario récupèrent automatiquement le port du service `web`. Pour viser une autre instance, définir `BASE_URL` (par exemple `http://localhost:8085`).
 
 Au démarrage du conteneur `api`, la commande exécute `prisma db push --accept-data-loss` puis `node apps/api/dist/main.js`.
 
